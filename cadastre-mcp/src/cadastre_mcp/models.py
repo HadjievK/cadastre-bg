@@ -12,7 +12,7 @@ from datetime import date
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 
 # ─── Enums ────────────────────────────────────────────────────────────────────
@@ -101,11 +101,12 @@ class Owner(BaseModel):
     )
 
 
-class OwnershipRecord(BaseModel):
-    """A single ownership interval on a property."""
-    subject_hash: str
-    subject_type: OwnerType
-    display_name: Optional[str] = None
+class OwnershipRecord(Owner):
+    """A single ownership interval on a property.
+
+    Inherits subject_hash / subject_type / display_name from Owner so the
+    privacy contract on `display_name` stays in one place.
+    """
     start_date: Optional[date] = Field(
         default=None,
         description="Date the ownership record begins. Missing if unknown.",
@@ -121,11 +122,19 @@ class OwnershipRecord(BaseModel):
 
 
 class BuildingContext(BaseModel):
-    """A building and the units it contains."""
+    """A building and the units it contains.
+
+    `total_units_recorded` is `len(units)`; kept as a computed field so
+    callers reading structured JSON don't need to know Python semantics.
+    """
     building: Property
     units: list[Property]
     year_built: Optional[int] = None
-    total_units_recorded: int
+
+    @computed_field  # type: ignore[misc]
+    @property
+    def total_units_recorded(self) -> int:
+        return len(self.units)
 
 
 # ─── Tool input / output containers ───────────────────────────────────────────

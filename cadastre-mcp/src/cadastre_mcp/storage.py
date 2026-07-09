@@ -8,14 +8,18 @@ implementations stay declarative.
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import duckdb
 
 
 DEFAULT_DB_PATH = Path.home() / ".cadastre-bg" / "cadastre.duckdb"
+
+# Storage keeps geometries in WGS84 for GeoJSON interop; distance calculations
+# reproject to BGS2005 / UTM Zone 35N for metre-accuracy on Bulgarian territory.
+STORAGE_CRS = "EPSG:4326"
+METRIC_CRS = "EPSG:7801"
 
 
 class CadastreStore:
@@ -39,11 +43,6 @@ class CadastreStore:
     def path(self) -> Path:
         return self._path
 
-    @contextmanager
-    def cursor(self) -> Iterator[duckdb.DuckDBPyConnection]:
-        """Yield a cursor. Uses the shared connection — DuckDB serialises internally."""
-        yield self._conn
-
     def fetchone(self, sql: str, params: list[Any] | None = None) -> tuple | None:
         return self._conn.execute(sql, params or []).fetchone()
 
@@ -56,9 +55,12 @@ class CadastreStore:
 
 # ─── Query templates ──────────────────────────────────────────────────────────
 # Keep SQL here (not scattered across tool functions) so ETL and MCP evolve together.
+#
+# Every property SELECT shares the same 11-column projection so the single
+# `_row_to_property` mapper in server.py works everywhere. When adding a
+# column, update _PROPERTY_COLS and Property together.
 
-SQL_GET_PROPERTY = """
-SELECT
+_PROPERTY_COLS = """
     p.identifier,
     p.kind,
     p.address,
@@ -70,24 +72,18 @@ SELECT
     p.parcel_identifier,
     ST_Y(ST_Centroid(p.geometry)) AS lat,
     ST_X(ST_Centroid(p.geometry)) AS lng
+"""
+
+
+SQL_GET_PROPERTY = f"""
+SELECT {_PROPERTY_COLS}
 FROM properties p
 WHERE p.identifier = ?
 """
 
 
-SQL_SEARCH_BY_ADDRESS = """
-SELECT
-    p.identifier,
-    p.kind,
-    p.address,
-    p.area_m2,
-    p.floors,
-    p.floor_no,
-    p.use_type,
-    p.building_identifier,
-    p.parcel_identifier,
-    ST_Y(ST_Centroid(p.geometry)) AS lat,
-    ST_X(ST_Centroid(p.geometry)) AS lng
+SQL_SEARCH_BY_ADDRESS = f"""
+SELECT {_PROPERTY_COLS}
 FROM properties p
 WHERE p.city = ?
   AND p.address ILIKE ?
@@ -95,34 +91,36 @@ LIMIT ?
 """
 
 
-SQL_NEARBY_BY_POINT = """
-SELECT
-    p.identifier,
-    p.kind,
-    p.address,
-    p.area_m2,
-    p.use_type,
-    ST_Y(ST_Centroid(p.geometry)) AS lat,
-    ST_X(ST_Centroid(p.geometry)) AS lng
-FROM properties p
+# Reproject once per row into a CTE so DuckDB doesn't recompute ST_Transform
+# for both DWithin and Distance.
+SQL_NEARBY_BY_POINT = f"""
+WITH anchor AS (
+    SELECT ST_Transform(ST_Point(?, ?), '{STORAGE_CRS}', '{METRIC_CRS}') AS g
+)
+SELECT {_PROPERTY_COLS}
+FROM properties p, anchor
 WHERE ST_DWithin(
-    ST_Transform(p.geometry, 'EPSG:4326', 'EPSG:7801'),
-    ST_Transform(ST_Point(?, ?), 'EPSG:4326', 'EPSG:7801'),
+    ST_Transform(p.geometry, '{STORAGE_CRS}', '{METRIC_CRS}'),
+    anchor.g,
     ?
 )
 ORDER BY ST_Distance(
-    ST_Transform(p.geometry, 'EPSG:4326', 'EPSG:7801'),
-    ST_Transform(ST_Point(?, ?), 'EPSG:4326', 'EPSG:7801')
+    ST_Transform(p.geometry, '{STORAGE_CRS}', '{METRIC_CRS}'),
+    anchor.g
 )
 LIMIT ?
 """
 
 
+# Owner privacy is enforced here at the data layer: display_name is masked
+# to NULL for physical persons directly in SQL, so raw values never cross
+# the storage boundary. Any future ownership query MUST apply the same mask.
 SQL_OWNERSHIP_HISTORY = """
 SELECT
     o.subject_hash,
     o.subject_type,
-    o.display_name,
+    CASE WHEN o.subject_type = 'physical' THEN NULL ELSE o.display_name END
+        AS display_name,
     o.start_date,
     o.end_date,
     o.document_reference
@@ -132,35 +130,19 @@ ORDER BY COALESCE(o.start_date, DATE '1900-01-01') ASC
 """
 
 
-SQL_OWNER_PORTFOLIO = """
-SELECT DISTINCT
-    p.identifier,
-    p.kind,
-    p.address,
-    p.area_m2,
-    p.use_type,
-    ST_Y(ST_Centroid(p.geometry)) AS lat,
-    ST_X(ST_Centroid(p.geometry)) AS lng
+SQL_OWNER_PORTFOLIO = f"""
+SELECT DISTINCT {_PROPERTY_COLS}
 FROM properties p
 JOIN ownership_records o
     ON o.property_identifier = p.identifier
 WHERE o.subject_hash = ?
   AND o.end_date IS NULL
+LIMIT ?
 """
 
 
-SQL_BUILDING_UNITS = """
-SELECT
-    p.identifier,
-    p.kind,
-    p.address,
-    p.area_m2,
-    p.floor_no,
-    p.use_type,
-    p.building_identifier,
-    p.parcel_identifier,
-    ST_Y(ST_Centroid(p.geometry)) AS lat,
-    ST_X(ST_Centroid(p.geometry)) AS lng
+SQL_BUILDING_UNITS = f"""
+SELECT {_PROPERTY_COLS}
 FROM properties p
 WHERE p.building_identifier = ?
   AND p.kind = 'unit'
@@ -169,12 +151,7 @@ ORDER BY p.floor_no NULLS LAST, p.identifier
 
 
 SQL_BUILDING_META = """
-SELECT
-    b.identifier,
-    b.year_built,
-    b.total_units,
-    ST_Y(ST_Centroid(b.geometry)) AS lat,
-    ST_X(ST_Centroid(b.geometry)) AS lng
+SELECT b.year_built
 FROM buildings b
 WHERE b.identifier = ?
 """

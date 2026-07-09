@@ -94,31 +94,40 @@ def score_building_health(bundle: ReportBundle) -> Subscore:
         return Subscore(0, 0.25, ["No building context."])
     n = len(units)
     pct_flipped = sum(1 for u in units if len(u.get("ownership_history", [])) >= 2) / n
-    pct_legal = sum(
-        1 for u in units
-        if any(r.get("subject_type") == "legal" and r.get("end_date") is None
-               for r in u.get("ownership_history", []))
-    ) / n
-    pct_public = sum(
-        1 for u in units
-        if any(r.get("subject_type") in ("state", "municipal")
-               and r.get("end_date") is None
-               for r in u.get("ownership_history", []))
-    ) / n
-    score = 0
-    if pct_flipped > 0.30:
-        score += 40
-    if pct_legal > 0.40:
-        score += 20
-    if pct_public > 0.20:
-        score += 30
+    pct_legal = _pct_current_owner_of_type(units, ("legal",))
+    pct_public = _pct_current_owner_of_type(units, ("state", "municipal"))
     areas = [u.get("area_m2", 0) or 0 for u in units]
-    if areas and _cv(areas) > 0.7:
-        score += 20
+    cv = _cv(areas) if areas else 0.0
+    # Rule table: (metric, threshold, points if metric > threshold). Tune by
+    # editing one line; matches dd-property/references/scoring.md.
+    rules = [
+        (pct_flipped, 0.30, 40),
+        (pct_legal,   0.40, 20),
+        (pct_public,  0.20, 30),
+        (cv,          0.70, 20),
+    ]
+    score = sum(pts for metric, thr, pts in rules if metric > thr)
     return Subscore(min(100, score), 0.25, [
         f"pct_flipped={pct_flipped:.0%}, pct_legal={pct_legal:.0%}, "
         f"pct_public={pct_public:.0%}."
     ])
+
+
+def _pct_current_owner_of_type(
+    units: list[dict[str, Any]], subject_types: tuple[str, ...]
+) -> float:
+    """Share of units whose *current* owner (end_date is None) is in `subject_types`."""
+    if not units:
+        return 0.0
+    matching = sum(
+        1
+        for u in units
+        if any(
+            r.get("subject_type") in subject_types and r.get("end_date") is None
+            for r in u.get("ownership_history", [])
+        )
+    )
+    return matching / len(units)
 
 
 def _cv(values: list[float]) -> float:

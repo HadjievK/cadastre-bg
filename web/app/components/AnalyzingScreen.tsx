@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { Property } from "@/app/lib/types";
 import { ANALYZING_STEPS, STEP_INTERVAL_MS } from "@/app/lib/scoring";
 
@@ -12,6 +12,8 @@ interface Props {
   showTools: boolean;
 }
 
+type StepState = "done" | "active" | "wait";
+
 export function AnalyzingScreen({
   property,
   step,
@@ -19,18 +21,26 @@ export function AnalyzingScreen({
   onComplete,
   showTools,
 }: Props) {
+  // Route the callbacks and current step through refs so the interval
+  // effect can run once at mount instead of being torn down every tick.
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  const onAdvanceRef = useRef(onAdvance);
+  onAdvanceRef.current = onAdvance;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+
   useEffect(() => {
-    // Advance one step every STEP_INTERVAL_MS. Once past the last step, complete.
     const t = window.setInterval(() => {
-      if (step >= ANALYZING_STEPS.length - 1) {
+      if (stepRef.current >= ANALYZING_STEPS.length - 1) {
         window.clearInterval(t);
-        onComplete();
+        onCompleteRef.current();
       } else {
-        onAdvance();
+        onAdvanceRef.current();
       }
     }, STEP_INTERVAL_MS);
     return () => window.clearInterval(t);
-  }, [step, onAdvance, onComplete]);
+  }, []);
 
   return (
     <div
@@ -50,20 +60,19 @@ export function AnalyzingScreen({
 
         <ol className="flex flex-col gap-[2px] list-none m-0 p-0">
           {ANALYZING_STEPS.map((s, i) => {
-            const isDone = i < step;
-            const isActive = i === step;
-            const isWait = !isDone && !isActive;
+            const state: StepState =
+              i < step ? "done" : i === step ? "active" : "wait";
             return (
               <li
                 key={s.tool}
                 className="flex items-center gap-[14px] px-[14px] py-[11px] rounded-[5px] transition-opacity"
                 style={{
-                  background: isActive ? "rgba(217,106,78,0.08)" : "transparent",
-                  opacity: isWait ? 0.45 : 1,
+                  background: state === "active" ? "rgba(217,106,78,0.08)" : "transparent",
+                  opacity: state === "wait" ? 0.45 : 1,
                 }}
               >
                 <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                  {isActive && (
+                  {state === "active" && (
                     <div
                       className="rounded-full animate-spin-slow"
                       style={{
@@ -74,7 +83,7 @@ export function AnalyzingScreen({
                       }}
                     />
                   )}
-                  {isDone && (
+                  {state === "done" && (
                     <span
                       className="text-sm font-bold"
                       style={{ color: "#7FA98F" }}
@@ -83,7 +92,7 @@ export function AnalyzingScreen({
                       ✓
                     </span>
                   )}
-                  {isWait && (
+                  {state === "wait" && (
                     <span className="text-sm" style={{ color: "#57534A" }}>
                       ·
                     </span>
@@ -92,7 +101,7 @@ export function AnalyzingScreen({
                 <div className="flex-1 flex flex-col gap-[1px]">
                   <span
                     className="text-[15px]"
-                    style={{ color: isDone ? "#A79E8C" : "#F6F3EC" }}
+                    style={{ color: state === "done" ? "#A79E8C" : "#F6F3EC" }}
                   >
                     {s.label}
                   </span>

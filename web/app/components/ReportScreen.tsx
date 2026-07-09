@@ -10,12 +10,28 @@ interface Props {
   onBack: () => void;
 }
 
+// The four legend swatches under the parcel map. Kept as data so adding
+// or reordering owner types is a one-line change.
+const OWNER_LEGEND = [
+  { label: "избран имот",           fill: "#E9BFB2", border: "#B5432A", borderWidth: 2 },
+  { label: "физически лица",        fill: "#EAE3D2", border: "#C9C1AE" },
+  { label: "юридически лица",       fill: "#D3B078", border: "#B08E52" },
+  { label: "държавна / общинска",   fill: "#AEBBAA", border: "#8FA08D" },
+] as const;
+
 export function ReportScreen({ property, mode, onBack }: Props) {
   const color = scoreColor(property.score);
   const label = scoreLabel(property.score);
   const pct = `${property.score}%`;
   const isBroker = mode === "broker";
   const today = formatBGDate(new Date());
+
+  const buildingStats: Array<{ value: string | number; label: string }> = [
+    { value: property.building.units,  label: "самостоятелни обекта" },
+    { value: property.building.jur,    label: "собственост на фирми" },
+    { value: property.building.churn,  label: "смени / имот (сграда)" },
+    { value: property.building.state,  label: "държавна / общинска" },
+  ];
 
   return (
     <div className="min-h-screen bg-cream">
@@ -84,15 +100,11 @@ export function ReportScreen({ property, mode, onBack }: Props) {
               </span>
             </div>
             <div className="flex flex-col gap-2">
-              <div
-                className="h-[6px] rounded-[3px] overflow-hidden"
-                style={{ background: "rgba(246,243,236,0.15)" }}
-              >
-                <div
-                  className="h-full rounded-[3px] barfill"
-                  style={{ width: pct, background: color }}
-                />
-              </div>
+              <ScoreBar
+                width={pct}
+                color={color}
+                trackBackground="rgba(246,243,236,0.15)"
+              />
               <span
                 className="text-[15px] font-semibold"
                 style={{ color }}
@@ -115,27 +127,9 @@ export function ReportScreen({ property, mode, onBack }: Props) {
             <SectionTitle>Парцелът и съседите</SectionTitle>
             <ParcelMap parcels={property.parcels} />
             <div className="flex flex-wrap gap-3 text-meta text-ink-secondary">
-              <LegendChip
-                label="избран имот"
-                fill="#E9BFB2"
-                border="#B5432A"
-                borderWidth={2}
-              />
-              <LegendChip
-                label="физически лица"
-                fill="#EAE3D2"
-                border="#C9C1AE"
-              />
-              <LegendChip
-                label="юридически лица"
-                fill="#D3B078"
-                border="#B08E52"
-              />
-              <LegendChip
-                label="държавна / общинска"
-                fill="#AEBBAA"
-                border="#8FA08D"
-              />
+              {OWNER_LEGEND.map((it) => (
+                <LegendChip key={it.label} {...it} />
+              ))}
             </div>
           </div>
 
@@ -181,22 +175,9 @@ export function ReportScreen({ property, mode, onBack }: Props) {
           <div className="bg-card border border-rule rounded-lg px-6 py-[22px] flex flex-col gap-[14px]">
             <SectionTitle>Здраве на сградата</SectionTitle>
             <div className="grid grid-cols-2 gap-[14px]">
-              <BigStat
-                value={String(property.building.units)}
-                label="самостоятелни обекта"
-              />
-              <BigStat
-                value={property.building.jur}
-                label="собственост на фирми"
-              />
-              <BigStat
-                value={property.building.churn}
-                label="смени / имот (сграда)"
-              />
-              <BigStat
-                value={property.building.state}
-                label="държавна / общинска"
-              />
+              {buildingStats.map((s) => (
+                <BigStat key={s.label} value={String(s.value)} label={s.label} />
+              ))}
             </div>
             <div className="px-[14px] py-[10px] bg-note rounded-[5px] text-data text-ink-secondary text-pretty">
               {property.building.note}
@@ -212,12 +193,7 @@ export function ReportScreen({ property, mode, onBack }: Props) {
                     <span className="text-ink-secondary">{nb.label}</span>
                     <span className="font-bold">{nb.val}</span>
                   </div>
-                  <div className="h-[6px] rounded-[3px] bg-rule-soft overflow-hidden">
-                    <div
-                      className="h-full rounded-[3px] barfill"
-                      style={{ width: nb.val, background: nb.color }}
-                    />
-                  </div>
+                  <ScoreBar width={nb.val} color={nb.color} />
                 </div>
               ))}
             </div>
@@ -295,6 +271,30 @@ function SectionTitle({
     >
       {children}
     </h2>
+  );
+}
+
+// Progress bar used for both the main risk score and the per-category
+// neighbourhood breakdown. Same geometry, same tailwind classes.
+function ScoreBar({
+  width,
+  color,
+  trackBackground,
+}: {
+  width: string;
+  color: string;
+  trackBackground?: string;
+}) {
+  return (
+    <div
+      className={`h-[6px] rounded-[3px] overflow-hidden${trackBackground ? "" : " bg-rule-soft"}`}
+      style={trackBackground ? { background: trackBackground } : undefined}
+    >
+      <div
+        className="h-full rounded-[3px] barfill"
+        style={{ width, background: color }}
+      />
+    </div>
   );
 }
 

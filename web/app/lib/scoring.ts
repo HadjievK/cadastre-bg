@@ -1,16 +1,28 @@
 // Score-to-visual mapping. Kept in one place so the report screen and any
 // future scorecard on the search screen stay visually consistent.
+//
+// Bands mirror dd-property/references/scoring.md and the Python `_band`
+// helper in dd-property/scripts/generate_report.py. If you tune the
+// thresholds, update all three (or extract them into a shared config).
+type Band = { max: number; color: string; label: string };
+
+const SCORE_BANDS: readonly Band[] = [
+  { max: 20,  color: "#7FA98F", label: "Няма отчетени флагове" },   // green
+  { max: 40,  color: "#D9A23F", label: "Леки съмнения" },           // yellow
+  { max: 65,  color: "#D96A4E", label: "Значителни флагове" },      // orange
+  { max: 100, color: "#A63325", label: "Сериозни флагове" },        // red
+];
+
+function scoreBand(score: number): Band {
+  return SCORE_BANDS.find((b) => score <= b.max) ?? SCORE_BANDS[SCORE_BANDS.length - 1];
+}
 
 export function scoreColor(score: number): string {
-  if (score < 30) return "#7FA98F"; // low
-  if (score < 55) return "#D9A23F"; // med
-  return "#D96A4E";                 // high
+  return scoreBand(score).color;
 }
 
 export function scoreLabel(score: number): string {
-  if (score < 30) return "Нисък риск";
-  if (score < 55) return "Умерен риск";
-  return "Повишен риск";
+  return scoreBand(score).label;
 }
 
 // The analyzing sequence: each step names a real cadastre-mcp tool call

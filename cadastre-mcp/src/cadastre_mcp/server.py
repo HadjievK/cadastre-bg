@@ -4,18 +4,12 @@ Design notes
 ------------
 - All tools are read-only. `openWorldHint=False` because the dataset is static
   between ETL runs (KAIS OpenData is refreshed monthly).
-- Owner display names for physical persons are never returned. Legal entities
-  and state/municipal bodies may include display_name because that information
-  is already public.
+- Owner display names for physical persons are never returned. The mask is
+  applied in SQL (see storage.SQL_OWNERSHIP_HISTORY) so raw values do not
+  cross the storage boundary. Legal, state, and municipal owners may include
+  display_name because that information is already public.
 - Distances use EPSG:7801 (BGS2005 UTM Zone 35N) for metre-accuracy on Bulgarian
   territory. Storage keeps geometries in WGS84 to interop with GeoJSON.
-
-TODO before shipping
---------------------
-- [ ] Wire storage.CadastreStore into module-level singleton on `main()`
-- [ ] Implement `_row_to_property` mapping
-- [ ] Add pagination cursors to `search_by_address` and `nearby_properties`
-- [ ] Add typed structured_content responses once mcp SDK stabilises them
 """
 
 from __future__ import annotations
@@ -60,6 +54,16 @@ mcp = FastMCP(
 )
 
 
+# Every tool in this module is a pure read; hoist the annotation payload so
+# adding a hint (e.g. experimentalHint) is a one-line change.
+READONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+
+
 # Populated in main() so tools can share one DuckDB connection.
 _store: Optional[CadastreStore] = None
 
@@ -72,11 +76,14 @@ def get_store() -> CadastreStore:
 
 
 # ─── Row mappers ──────────────────────────────────────────────────────────────
+#
+# Every property SELECT in storage.py projects the same 11 columns via
+# _PROPERTY_COLS, so one mapper covers all read paths.
 
 def _row_to_property(row: tuple) -> Property:
     """Map a canonical property row to a Property model.
 
-    Column order must match SQL_GET_PROPERTY.
+    Column order must match storage._PROPERTY_COLS.
     """
     (
         identifier, kind, address, area_m2, floors, floor_no,
@@ -98,10 +105,9 @@ def _row_to_property(row: tuple) -> Property:
 
 
 def _row_to_ownership_record(row: tuple) -> OwnershipRecord:
+    # display_name is already masked to NULL for physical persons in SQL
+    # (see storage.SQL_OWNERSHIP_HISTORY); no post-processing needed here.
     subject_hash, subject_type, display_name, start_date, end_date, doc_ref = row
-    # Never surface display_name for physical persons.
-    if subject_type == "physical":
-        display_name = None
     return OwnershipRecord(
         subject_hash=subject_hash,
         subject_type=subject_type,
@@ -114,14 +120,7 @@ def _row_to_ownership_record(row: tuple) -> OwnershipRecord:
 
 # ─── Tools ────────────────────────────────────────────────────────────────────
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def get_property(
     identifier: Annotated[
         str,
@@ -152,14 +151,7 @@ def get_property(
     return _row_to_property(row)
 
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def search_by_address(
     query: Annotated[
         str,
@@ -203,14 +195,7 @@ def search_by_address(
     ]
 
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def nearby_properties(
     lat: Annotated[
         float,
@@ -240,32 +225,12 @@ def nearby_properties(
     """
     rows = get_store().fetchall(
         SQL_NEARBY_BY_POINT,
-        [lng, lat, radius_m, lng, lat, limit],
+        [lng, lat, radius_m, limit],
     )
-    # Note: SQL_NEARBY_BY_POINT returns fewer columns; adjust mapper accordingly.
-    # TODO: unify column projection or add a dedicated mapper.
-    return [
-        Property(
-            identifier=r[0],
-            kind=r[1],
-            address=r[2],
-            area_m2=r[3],
-            use_type=r[4],
-            lat=r[5],
-            lng=r[6],
-        )
-        for r in rows
-    ]
+    return [_row_to_property(r) for r in rows]
 
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def get_ownership_history(
     identifier: Annotated[
         str,
@@ -289,14 +254,7 @@ def get_ownership_history(
     return [_row_to_ownership_record(row) for row in rows]
 
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def get_owner_portfolio(
     subject_hash: Annotated[
         str,
@@ -318,29 +276,11 @@ def get_owner_portfolio(
     almost certainly an investor rather than a resident owner). Only current
     ownership is returned (records where end_date is NULL).
     """
-    rows = get_store().fetchall(SQL_OWNER_PORTFOLIO, [subject_hash])
-    return [
-        Property(
-            identifier=r[0],
-            kind=r[1],
-            address=r[2],
-            area_m2=r[3],
-            use_type=r[4],
-            lat=r[5],
-            lng=r[6],
-        )
-        for r in rows[:limit]
-    ]
+    rows = get_store().fetchall(SQL_OWNER_PORTFOLIO, [subject_hash, limit])
+    return [_row_to_property(r) for r in rows]
 
 
-@mcp.tool(
-    annotations={
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False,
-    },
-)
+@mcp.tool(annotations=READONLY_ANNOTATIONS)
 def get_building_context(
     identifier: Annotated[
         str,
@@ -374,19 +314,27 @@ def get_building_context(
             hint="`get_building_context` only makes sense for buildings and units.",
         )
 
+    # If the input identifier is already the building, reuse the row we
+    # already fetched instead of hitting DuckDB again.
+    if prop.kind == "building":
+        building = prop
+    else:
+        building_row = get_store().fetchone(SQL_GET_PROPERTY, [building_id])
+        if not building_row:
+            return ToolError(
+                error=f"Parent building '{building_id}' not found.",
+                hint="The unit references a building that isn't indexed. Report as a data issue.",
+            )
+        building = _row_to_property(building_row)
+
     meta_row = get_store().fetchone(SQL_BUILDING_META, [building_id])
     unit_rows = get_store().fetchall(SQL_BUILDING_UNITS, [building_id])
-
-    building = _row_to_property(
-        get_store().fetchone(SQL_GET_PROPERTY, [building_id])
-    )
     units = [_row_to_property(r) for r in unit_rows]
 
     return BuildingContext(
         building=building,
         units=units,
-        year_built=meta_row[1] if meta_row else None,
-        total_units_recorded=len(units),
+        year_built=meta_row[0] if meta_row else None,
     )
 
 
