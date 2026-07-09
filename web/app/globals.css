@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: #F6F3EC;
+    color: #201E1A;
+    /* Use system-default Cyrillic rendering — Sofia Sans is Cyrillic-native. */
+  }
+
+  ::placeholder {
+    color: #A79E8C;
+  }
+
+  /* Keep custom neo-brutalist search input focus visible without an outline. */
+  input:focus {
+    outline: none;
+  }
+
+  /* But keep an accessible focus ring for keyboard nav elsewhere. */
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #B5432A;
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* Utility for the (rare) inline-styled dynamic width in progress bars. */
+  .barfill {
+    transition: width 0.4s ease-out;
+  }
+}

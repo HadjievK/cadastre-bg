@@ -1,0 +1,32 @@
+[project]
+name = "cadastre-bg"
+version = "0.0.1"
+description = "AI-powered property intelligence for Bulgaria, built on open cadastre data."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Kristiyan Hadjiev", email = "" },
+]
+dependencies = [
+    "cadastre-mcp",
+]
+
+[tool.uv.workspace]
+members = ["cadastre-mcp"]
+
+[tool.uv.sources]
+cadastre-mcp = { workspace = true }
+
+[dependency-groups]
+etl = [
+    "duckdb>=1.1.0",
+    "pyarrow>=17.0.0",
+    "requests>=2.32.0",
+    "tqdm>=4.66.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+]

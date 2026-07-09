@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg
+
+# uv
+uv.lock
+
+# Data — never commit
+data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.geojson
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+
+# Downloads and intermediates
+downloads/
+tmp/
+*.zip
+!requirements/*.zip
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Secrets
+.env
+.env.local
+*.key
+
+# Logs
+*.log
+logs/
